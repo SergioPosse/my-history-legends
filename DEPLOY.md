@@ -1,156 +1,258 @@
-# Deploy & Infraestructura — My History Legends
+# Guía de Deploy — My History Legends
 
-## Stack recomendado
-
-Todo dentro del ecosistema **Cloudflare** — una sola plataforma para frontend, backend y base de datos.
-
-| Capa | Servicio | Tier gratuito |
-|------|----------|---------------|
-| Backend (Hono Worker) | Cloudflare Workers | ✅ Free |
-| Frontend (React + Vite) | Cloudflare Pages | ✅ Free |
-| Base de datos (SQLite) | Cloudflare D1 | ✅ Free |
-| Polling programado | Cloudflare Cron Triggers | ✅ Free |
+Stack: **Cloudflare Workers** (backend) + **Cloudflare Pages** (frontend)  
+Todo en una misma plataforma, todo gratuito para uso personal.
 
 ---
 
-## Deploy del backend (Worker)
+## ¿Necesito GitHub?
+
+**Para el primer deploy: NO.**  
+Cloudflare permite subir todo directamente desde la terminal sin tener un repositorio.
+
+**Para deploys automáticos (recomendado a futuro): SÍ.**  
+Si conectás GitHub, cada `git push` redespliega el frontend y backend automáticamente.
+
+Esta guía cubre **ambos caminos**.
+
+---
+
+## Parte 1 — Crear cuenta en Cloudflare
+
+1. Ir a [https://dash.cloudflare.com/sign-up](https://dash.cloudflare.com/sign-up)
+2. Registrarse con email y contraseña
+3. **No hace falta agregar un dominio ni una tarjeta de crédito**
+4. Confirmar el email
+
+---
+
+## Parte 2 — Instalar / configurar Wrangler (CLI de Cloudflare)
+
+Wrangler ya está instalado en el proyecto (`backend/node_modules/.bin/wrangler`).  
+Hay que autenticarse con la cuenta de Cloudflare:
 
 ```bash
 cd backend
-npx wrangler deploy
+npx wrangler login
 ```
 
-Agregar la API key como secret (no en código):
+Esto abre el navegador → autorizás el acceso → listo.  
+Para verificar que funcionó:
+
 ```bash
-wrangler secret put RIOT_API_KEY
+npx wrangler whoami
 ```
 
-## Deploy del frontend (Pages)
-
-Conectar el repositorio en [dash.cloudflare.com](https://dash.cloudflare.com) → Pages → New Project.
-
-- **Build command:** `npm run build`
-- **Output directory:** `dist`
-- **Variable de entorno:** `VITE_API_URL = https://tu-worker.tusubdomain.workers.dev`
+Debería mostrar tu email y el Account ID.
 
 ---
 
-## Base de datos: Cloudflare D1
+## Parte 3 — Deploy del Backend (Worker)
 
-D1 es SQLite serverless, nativo en Workers. Se bindea directo sin HTTP extra.
-
-### Crear la base de datos
+### 3.1 — Primer deploy
 
 ```bash
-wrangler d1 create my-history-db
+cd backend
+npm run deploy
 ```
 
-Agregar en `wrangler.toml`:
-```toml
-[[d1_databases]]
-binding = "DB"
-database_name = "my-history-db"
-database_id = "PEGAR-EL-ID-QUE-DEVUELVE-EL-COMANDO"
+Internamente ejecuta `wrangler deploy --minify`.  
+Al terminar, la terminal muestra la URL del Worker, algo como:
+
+```
+https://backend.TU_USUARIO.workers.dev
 ```
 
-### Schema
+**Copiá esa URL**, la vas a necesitar para el frontend.
 
-```sql
--- Invocadores conocidos (fuente de verdad)
-CREATE TABLE summoners (
-  puuid       TEXT PRIMARY KEY,
-  game_name   TEXT NOT NULL,
-  tag_line    TEXT NOT NULL,
-  is_favorite INTEGER DEFAULT 0,  -- 1 = favorito a trackear
-  first_seen  INTEGER NOT NULL,   -- unix ms
-  updated_at  INTEGER NOT NULL
-);
+### 3.2 — Cargar la API Key de Riot como Secret
 
--- Historial de cambios de nombre
-CREATE TABLE name_history (
-  id          INTEGER PRIMARY KEY AUTOINCREMENT,
-  puuid       TEXT NOT NULL REFERENCES summoners(puuid),
-  game_name   TEXT NOT NULL,
-  tag_line    TEXT NOT NULL,
-  recorded_at INTEGER NOT NULL
-);
+Los secrets **nunca van al código** ni a GitHub. Se guardan encriptados en Cloudflare:
 
--- Historial de rank (futuro)
-CREATE TABLE rank_history (
-  id          INTEGER PRIMARY KEY AUTOINCREMENT,
-  puuid       TEXT NOT NULL REFERENCES summoners(puuid),
-  queue       TEXT NOT NULL,  -- RANKED_SOLO_5x5 | RANKED_FLEX_SR
-  tier        TEXT,
-  rank        TEXT,
-  lp          INTEGER,
-  wins        INTEGER,
-  losses      INTEGER,
-  recorded_at INTEGER NOT NULL
-);
+```bash
+npx wrangler secret put RIOT_API_KEY
+```
+
+La terminal pide que escribas (o pegues) el valor. No se muestra mientras escribís.
+
+Para verificar que quedó guardada:
+```bash
+npx wrangler secret list
+```
+
+### 3.3 — Verificar que el Worker funciona
+
+Abrir en el navegador (o con curl):
+```
+https://backend.TU_USUARIO.workers.dev/api/summoner
+```
+Debería responder `{"error": "..."}` (no un error de red). Si responde, el Worker está vivo.
+
+---
+
+## Parte 4 — Deploy del Frontend (Pages)
+
+### Opción A — Sin GitHub (Direct Upload)
+
+```bash
+cd frontend
+
+# 1. Crear el build de producción
+npm run build
+
+# 2. Crear el proyecto en Pages y subir
+npx wrangler pages deploy dist --project-name my-history-legends
+```
+
+La primera vez crea el proyecto automáticamente.  
+Al terminar muestra la URL, algo como:
+
+```
+https://my-history-legends.pages.dev
+```
+
+Para deploys futuros (cuando hagas cambios):
+```bash
+cd frontend
+npm run build
+npx wrangler pages deploy dist --project-name my-history-legends
 ```
 
 ---
 
-## Polling con Cron Triggers
+### Opción B — Con GitHub (deploy automático en cada push)
 
-En `wrangler.toml`:
-```toml
-[[triggers]]
-crons = ["0 6 * * *"]  # cada día a las 6 AM UTC (3 AM Argentina)
+#### Paso 1 — Crear repositorio en GitHub
+
+1. Ir a [https://github.com/new](https://github.com/new)
+2. Nombre: `my-history-legends`
+3. Privado (recomendado)
+4. **No** inicializar con README (el proyecto ya tiene archivos)
+5. Crear repositorio
+
+#### Paso 2 — Subir el código
+
+Desde la raíz del proyecto (`f:\my-history-legends`):
+
+```bash
+git init
+git add .
+git commit -m "initial commit"
+git branch -M main
+git remote add origin https://github.com/TU_USUARIO/my-history-legends.git
+git push -u origin main
 ```
 
-Handler en el Worker:
+#### Paso 3 — Conectar Pages con el repo
+
+1. Ir a [dash.cloudflare.com](https://dash.cloudflare.com) → **Workers & Pages** → **Create** → **Pages**
+2. Elegir **Connect to Git** → autorizar GitHub → seleccionar el repo `my-history-legends`
+3. Configurar el build:
+
+| Campo | Valor |
+|-------|-------|
+| Project name | `my-history-legends` |
+| Production branch | `main` |
+| Build command | `npm run build` |
+| Build output directory | `dist` |
+| Root directory | `frontend` |
+
+4. Click **Save and Deploy**
+
+Cloudflare construye y publica el frontend. URL: `https://my-history-legends.pages.dev`
+
+---
+
+## Parte 5 — Variable de entorno del Frontend (CRÍTICO)
+
+El frontend necesita saber la URL del Worker. Esto se configura en el dashboard de Pages:
+
+1. Ir a **Workers & Pages** → `my-history-legends` (el Pages)
+2. **Settings** → **Environment variables** → **Production** → **Add variable**
+3. Agregar:
+
+| Variable | Valor |
+|----------|-------|
+| `VITE_API_URL` | `https://backend.TU_USUARIO.workers.dev` |
+
+4. **Save**
+5. Ir a **Deployments** → click en los `...` del último deploy → **Retry deployment**  
+   (necesario para que el build tome la variable nueva)
+
+> **Importante:** Las variables `VITE_*` se "queman" en el build, no se leen en runtime.
+> Por eso hay que re-deployar después de agregarlas.
+
+---
+
+## Parte 6 — Actualizar el CORS del backend con la URL final
+
+El backend ya acepta cualquier `*.pages.dev`. Si en algún momento usás un **dominio custom**
+(ej: `miapp.com`), agregarlo en `backend/src/index.ts`:
+
 ```typescript
-export default {
-  fetch: app.fetch,  // Hono app actual
+origin.endsWith('.pages.dev') ||
+origin === 'https://miapp.com'   // ← agregar esta línea
+```
 
-  async scheduled(_event, env: Env, _ctx) {
-    const favs = await env.DB.prepare(
-      'SELECT puuid, game_name, tag_line FROM summoners WHERE is_favorite = 1'
-    ).all();
-
-    for (const s of favs.results) {
-      // Consultar Riot account-v1 con el puuid
-      const res = await riotFetch(
-        `https://americas.api.riotgames.com/riot/account/v1/accounts/by-puuid/${s.puuid}`,
-        env.RIOT_API_KEY
-      );
-      if (!res.ok) continue;
-      const account = await res.json<{ gameName: string; tagLine: string }>();
-
-      // Si cambió el nombre, guardar el anterior en historial
-      if (account.gameName !== s.game_name || account.tagLine !== s.tag_line) {
-        await env.DB.prepare(
-          'INSERT INTO name_history (puuid, game_name, tag_line, recorded_at) VALUES (?, ?, ?, ?)'
-        ).bind(s.puuid, s.game_name, s.tag_line, Date.now()).run();
-
-        await env.DB.prepare(
-          'UPDATE summoners SET game_name = ?, tag_line = ?, updated_at = ? WHERE puuid = ?'
-        ).bind(account.gameName, account.tagLine, Date.now(), s.puuid).run();
-      }
-    }
-  }
-};
+Y re-deployar el Worker:
+```bash
+cd backend && npm run deploy
 ```
 
 ---
 
-## Endpoints a agregar
+## Parte 7 — Verificar todo el flujo
 
-| Método | Ruta | Descripción |
-|--------|------|-------------|
-| `POST` | `/api/summoners/track` | Registrar un invocador como favorito a trackear |
-| `DELETE` | `/api/summoners/:puuid/track` | Dejar de trackear |
-| `GET` | `/api/summoners/:puuid/history` | Ver historial de nombres |
-| `GET` | `/api/summoners/:puuid/ranks` | Ver historial de ranks (futuro) |
+1. Abrir `https://my-history-legends.pages.dev`
+2. Buscar un invocador
+3. Si aparecen los datos → todo funciona
+4. Si hay error de red → revisar que `VITE_API_URL` esté bien en Pages y que se haya re-deploado
+
+Para ver logs del Worker en tiempo real:
+```bash
+cd backend
+npx wrangler tail
+```
 
 ---
 
-## Hoja de ruta
+## Resumen de URLs del proyecto
 
-1. `wrangler d1 create my-history-db` + aplicar el schema
-2. Deploy Worker (`wrangler deploy`) + Pages (dashboard web)
-3. Endpoint `POST /api/summoners/track` → guarda puuid + nombre en D1
-4. Botón "Trackear" en la profile card del frontend
-5. Activar cron diario
-6. Endpoint + vista de historial de nombres
+| Servicio | URL |
+|----------|-----|
+| Frontend | `https://my-history-legends.pages.dev` |
+| Backend | `https://backend.TU_USUARIO.workers.dev` |
+| Dashboard | [dash.cloudflare.com](https://dash.cloudflare.com) |
+
+---
+
+## Cheat sheet — comandos útiles
+
+```bash
+# Re-deployar backend tras cambios
+cd backend && npm run deploy
+
+# Re-deployar frontend tras cambios (sin GitHub)
+cd frontend && npm run build && npx wrangler pages deploy dist --project-name my-history-legends
+
+# Ver secrets del Worker
+cd backend && npx wrangler secret list
+
+# Actualizar la API Key
+cd backend && npx wrangler secret put RIOT_API_KEY
+
+# Ver logs en vivo del Worker
+cd backend && npx wrangler tail
+
+# Ver deployments del frontend
+cd frontend && npx wrangler pages deployment list --project-name my-history-legends
+```
+
+---
+
+## Próximos pasos (cuando estés listo)
+
+- [ ] Crear la base de datos D1 (ver `DEPLOY.md` sección base de datos)
+- [ ] Implementar endpoint `POST /api/summoners/track`
+- [ ] Agregar Cron Trigger para polling nocturno
+- [ ] Conectar dominio custom (opcional, gratis con Cloudflare)
